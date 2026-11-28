@@ -782,11 +782,144 @@ class RobotActivityQueueTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/>\s*q-\d+\s*</', $html, 'ya no se muestra el código de la pregunta');
     }
 
-    /** Actividad creada por la profesora y tomada por el robot: [profesora, actividad, intento]. */
-    private function queuedAndClaimed(): array
+    public function test_teacher_chooses_attempts_per_question_and_the_robot_receives_them(): void
     {
         [$teacher, $parallel, $subject, $students] = $this->makeClassroom();
-        $this->actingAs($teacher)->post('/robot-activities', $this->activityForm($parallel, $subject, $students))
+
+        $this->actingAs($teacher)->get(route('robot-activities.create'))
+            ->assertOk()
+            ->assertSee('name="attempts_per_question"', false)
+            ->assertSee('Intentos por pregunta');
+
+        $form = $this->activityForm($parallel, $subject, $students);
+        $this->actingAs($teacher)->from(route('robot-activities.create'))
+            ->post('/robot-activities', $form + ['attempts_per_question' => 11])
+            ->assertSessionHasErrors('attempts_per_question');
+        $this->assertSame(0, RobotActivity::count());
+
+        $this->actingAs($teacher)->post('/robot-activities', $form + ['attempts_per_question' => 3])
+            ->assertRedirect(route('robot-activities.index'));
+        $activity = RobotActivity::firstOrFail();
+        $this->assertSame(3, data_get($activity->payload, 'activity.execution.attempts_per_question'));
+        $this->assertSame('closest_attempt', data_get($activity->payload, 'activity.scoring.partial_credit'));
+
+        $robot = User::factory()->create(['role' => 'robot', 'status' => 'active']);
+        $this->assertSame(3, $this->claimAttempt($robot)['activity']['execution']['attempts_per_question']);
+
+        $this->actingAs($teacher)->get(route('robot-activities.show', $activity->id))
+            ->assertOk()
+            ->assertSee('Intentos por pregunta');
+    }
+
+    public function test_without_choosing_attempts_each_question_has_one(): void
+    {
+        [, $activity] = $this->queuedAndClaimed();
+
+        $this->assertSame(1, data_get($activity->payload, 'activity.execution.attempts_per_question'));
+    }
+
+    public function test_the_closest_attempt_earns_points_by_closeness_and_the_page_shows_it(): void
+    {
+        [$teacher, $activity, $attemptId] = $this->queuedAndClaimed(['attempts_per_question' => 3]);
+
+        // Por grupo: correcta al 1.er intento (25), se acercó un 80 % (20), nada (0), correcta al 2.º (25) → 70.
+        $this->postJson("/api/v1/robot/activities/{$activity->id}/results", $this->resultWith($activity, $attemptId, [
+            [true, 25, 100, 1],
+            [false, 20, 80, 3],
+            [false, 0, 0, 3],
+            [true, 25, 100, 2],
+        ]))->assertCreated();
+
+        $this->assertSame(6, Grade::where('robot_activity_id', $activity->id)->where('score', 70)->count());
+
+        $this->actingAs($teacher)->get(route('robot-activities.show', $activity->id))
+            ->assertOk()
+            ->assertSee('Intentos')
+            ->assertSee('3 de 3')
+            ->assertSee('1 de 3')
+            ->assertSee('Se acercó (80 %)')
+            ->assertSee('Correcta')
+            ->assertSee('Incorrecta');
+    }
+
+    public function test_partial_points_must_match_the_closeness_and_the_attempts_allowed(): void
+    {
+        [, $activity, $attemptId] = $this->queuedAndClaimed(['attempts_per_question' => 3]);
+        $post = fn (array $spec) => $this->postJson("/api/v1/robot/activities/{$activity->id}/results", $this->resultWith($activity, $attemptId, $spec));
+
+        // 80 % de 25 son 20, no 22.
+        $post([[true, 25, 100, 1], [false, 22, 80, 3], [false, 0, 0, 3], [true, 25, 100, 1]])->assertUnprocessable();
+        // Sin acertar no se gana todo.
+        $post([[true, 25, 100, 1], [false, 25, 99, 3], [false, 0, 0, 3], [true, 25, 100, 1]])->assertUnprocessable();
+        // Más intentos que los permitidos.
+        $post([[true, 25, 100, 4], [false, 0, 0, 3], [false, 0, 0, 3], [true, 25, 100, 1]])->assertUnprocessable();
+        $this->assertSame(0, Grade::where('robot_activity_id', $activity->id)->count());
+    }
+
+    public function test_activities_created_before_keep_all_or_nothing_points(): void
+    {
+        [, $activity, $attemptId] = $this->queuedAndClaimed();
+        // Una actividad anterior a 0.8.0 no tiene puntos según lo cerca.
+        $payload = $activity->payload;
+        unset($payload['activity']['scoring']['partial_credit'], $payload['activity']['execution']['attempts_per_question']);
+        $activity->forceFill(['payload' => $payload])->save();
+
+        $this->postJson("/api/v1/robot/activities/{$activity->id}/results", $this->resultWith($activity, $attemptId, [
+            [true, 25, null, null], [false, 20, 80, null], [false, 0, null, null], [true, 25, null, null],
+        ]))->assertUnprocessable();
+
+        $this->postJson("/api/v1/robot/activities/{$activity->id}/results", $this->resultWith($activity, $attemptId, [
+            [true, 25, null, null], [false, 0, null, null], [false, 0, null, null], [true, 25, null, null],
+        ]))->assertCreated();
+    }
+
+    /**
+     * Resultado con 2 respondientes × 2 preguntas por grupo (25 puntos cada una), igual en cada grupo.
+     *
+     * @param  array<int, array{0: bool, 1: float, 2: ?float, 3: ?int}>  $spec  [correcta, puntos, cercanía, intentos]
+     */
+    private function resultWith(RobotActivity $activity, string $attemptId, array $spec): array
+    {
+        $earned = array_sum(array_column($spec, 1));
+        $groupResults = [];
+        foreach (data_get($activity->payload, 'activity.groups') as $group) {
+            $respondentIds = $group['respondent_student_ids'];
+            $groupResults[] = [
+                'group_id' => $group['group_id'],
+                'member_student_ids' => array_column($group['members'], 'student_id'),
+                'respondent_student_ids' => $respondentIds,
+                'points_earned' => $earned,
+                'points_possible' => 100,
+                'score_percentage' => $earned,
+                'responses' => collect($spec)->map(fn (array $r, int $index) => array_filter([
+                    'student_id' => $respondentIds[intdiv($index, 2)],
+                    'question_id' => "q-{$index}",
+                    'correct' => $r[0],
+                    'points_earned' => $r[1],
+                    'points_possible' => 25,
+                    'closeness' => $r[2],
+                    'attempts_used' => $r[3],
+                    'answered_at' => now()->toISOString(),
+                ], fn ($value) => $value !== null))->values()->all(),
+            ];
+        }
+
+        return [
+            'contract_version' => '1.2',
+            'activity_id' => $activity->id,
+            'attempt_id' => $attemptId,
+            'status' => 'completed',
+            'started_at' => now()->subMinutes(5)->toISOString(),
+            'finished_at' => now()->toISOString(),
+            'group_results' => $groupResults,
+        ];
+    }
+
+    /** Actividad creada por la profesora y tomada por el robot: [profesora, actividad, intento]. */
+    private function queuedAndClaimed(array $extraForm = []): array
+    {
+        [$teacher, $parallel, $subject, $students] = $this->makeClassroom();
+        $this->actingAs($teacher)->post('/robot-activities', $this->activityForm($parallel, $subject, $students) + $extraForm)
             ->assertRedirect(route('robot-activities.index'));
         $activity = RobotActivity::firstOrFail();
 

@@ -326,6 +326,9 @@ class RobotActivityQueueController extends Controller
             // Opcional: la pregunta tal como la hizo Yura («¿Cómo se dice uno en quechua?»), para mostrarla
             // en la web en lugar del código. Un cerebro anterior no la envía y el resultado sigue valiendo.
             'group_results.*.responses.*.question_text' => ['sometimes', 'nullable', 'string', 'max:255'],
+            // Opcionales: intentos que usó el alumno en la pregunta y cuánto se acercó su mejor intento (0-100).
+            'group_results.*.responses.*.attempts_used' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'group_results.*.responses.*.closeness' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
             'group_results.*.responses.*.correct' => ['required', 'boolean'],
             'group_results.*.responses.*.points_earned' => ['required', 'numeric', 'min:0'],
             'group_results.*.responses.*.points_possible' => ['required', 'numeric', 'gt:0'],
@@ -341,6 +344,10 @@ class RobotActivityQueueController extends Controller
         $groups = collect($activity->payload['activity']['groups'])->keyBy('group_id');
         $seenGroups = [];
         $hasIncompleteGroup = false;
+        // Actividades creadas desde 0.8.0: varios intentos por pregunta y puntos según lo cerca.
+        // Las anteriores siguen con la regla de siempre (correcta = todo, incorrecta = 0).
+        $partialCredit = data_get($activity->payload, 'activity.scoring.partial_credit') === 'closest_attempt';
+        $attemptsPerQuestion = max(1, (int) data_get($activity->payload, 'activity.execution.attempts_per_question', 1));
 
         foreach ($data['group_results'] as $groupResult) {
             $groupId = $groupResult['group_id'];
@@ -424,10 +431,14 @@ class RobotActivityQueueController extends Controller
                         'group_results' => ['El puntaje posible por respuesta no coincide con la regla de la actividad.'],
                     ]);
                 }
-                $expectedEarned = $response['correct'] ? (float) $response['points_possible'] : 0.0;
-                if (abs((float) $response['points_earned'] - $expectedEarned) > 0.01) {
+                if (! $this->responsePointsMatch($response, $partialCredit)) {
                     throw ValidationException::withMessages([
                         'group_results' => ['El puntaje de una respuesta no coincide con su evaluación.'],
+                    ]);
+                }
+                if (isset($response['attempts_used']) && (int) $response['attempts_used'] > $attemptsPerQuestion) {
+                    throw ValidationException::withMessages([
+                        'group_results' => ['Una respuesta usó más intentos que los permitidos por pregunta.'],
                     ]);
                 }
                 $responsePointsEarned += (float) $response['points_earned'];
@@ -486,5 +497,30 @@ class RobotActivityQueueController extends Controller
         }
 
         return $data;
+    }
+
+    /**
+     * Puntos de una respuesta: correcta vale todo; incorrecta vale 0, salvo en actividades con puntos
+     * según lo cerca, donde vale round(posible × cercanía / 100, 2) del mejor intento (menos que todo).
+     */
+    private function responsePointsMatch(array $response, bool $partialCredit): bool
+    {
+        $possible = (float) $response['points_possible'];
+        $earned = (float) $response['points_earned'];
+
+        if ($response['correct']) {
+            return abs($earned - $possible) <= 0.01;
+        }
+        if (! $partialCredit) {
+            return abs($earned) <= 0.01;
+        }
+        if ($earned < 0 || $earned >= $possible) {
+            return false;
+        }
+        if (isset($response['closeness'])) {
+            return abs($earned - round($possible * (float) $response['closeness'] / 100, 2)) <= 0.01;
+        }
+
+        return abs($earned) <= 0.01;
     }
 }
