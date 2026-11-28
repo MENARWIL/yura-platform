@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Course;
 use App\Models\Grade;
+use App\Models\NotebookColumn;
 use App\Models\Parallel;
 use App\Models\RobotActivity;
 use App\Models\Student;
@@ -873,6 +874,68 @@ class RobotActivityQueueTest extends TestCase
         ]))->assertCreated();
     }
 
+    public function test_the_form_knows_the_hacer_boxes_of_the_notebook_and_who_already_has_a_grade(): void
+    {
+        [$teacher, $parallel, $subject, $students] = $this->makeClassroom();
+        $this->robotGrade($students[0], $subject, 2, 1);
+
+        $response = $this->actingAs($teacher)->get(route('robot-activities.create', ['quarter' => 2]))
+            ->assertOk()
+            ->assertSee('id="robotHacerHint"', false);
+        $slots = $response->viewData('hacerSlots')[$parallel->id][$subject->id];
+        $this->assertSame(4, $slots['columns']);
+        $this->assertSame(5, $slots['max']);
+        $this->assertSame([1 => [$students[0]->id]], $slots['graded']);
+        $this->assertSame([], $slots['busy']);
+
+        // En el 1.er trimestre el cuaderno tiene las 2 casillas de inicio; una actividad pendiente ocupa la suya.
+        $this->actingAs($teacher)->post('/robot-activities', ['quarter' => 1, 'activity_number' => 2] + $this->activityForm($parallel, $subject, $students))
+            ->assertRedirect(route('robot-activities.index'));
+        $slots = $this->actingAs($teacher)->get(route('robot-activities.create', ['quarter' => 1]))
+            ->viewData('hacerSlots')[$parallel->id][$subject->id];
+        $this->assertSame(2, $slots['columns']);
+        $this->assertEqualsCanonicalizing(collect($students)->pluck('id')->all(), $slots['busy'][2]);
+    }
+
+    public function test_an_activity_cannot_skip_boxes_and_a_new_box_appears_in_the_notebook(): void
+    {
+        [$teacher, $parallel, $subject, $students] = $this->makeClassroom();
+        $form = ['quarter' => 1] + $this->activityForm($parallel, $subject, $students);
+
+        $this->actingAs($teacher)->from(route('robot-activities.create'))
+            ->post('/robot-activities', ['activity_number' => 4] + $form)
+            ->assertSessionHasErrors(['activity_number' => 'En el cuaderno hay 2 casillas HACER en este trimestre: elige una de ellas o la nueva Hacer 3.']);
+        $this->assertSame(0, RobotActivity::count());
+
+        $this->actingAs($teacher)->post('/robot-activities', ['activity_number' => 3] + $form)
+            ->assertRedirect(route('robot-activities.index'));
+        $this->assertSame(3, app(\App\Services\NotebookColumns::class)->visible($subject->id, $parallel->id, 1)['hacer']);
+    }
+
+    public function test_a_box_with_a_grade_is_not_filled_again_for_those_students(): void
+    {
+        [$teacher, $parallel, $subject, $students] = $this->makeClassroom();
+        $this->robotGrade($students[0], $subject, 1, 1);
+        $form = ['quarter' => 1, 'activity_number' => 1] + $this->activityForm($parallel, $subject, $students);
+
+        $this->actingAs($teacher)->from(route('robot-activities.create'))
+            ->post('/robot-activities', $form)
+            ->assertSessionHasErrors('participant_ids');
+
+        // Sin el estudiante que ya tiene nota, la misma casilla sí se puede usar con los demás.
+        $form['participant_ids'] = collect($students)->slice(1)->pluck('id')->values()->all();
+        $this->actingAs($teacher)->post('/robot-activities', $form)
+            ->assertRedirect(route('robot-activities.index'));
+    }
+
+    private function robotGrade(Student $student, Subject $subject, int $quarter, int $box): void
+    {
+        Grade::create([
+            'student_id' => $student->id, 'subject_id' => $subject->id, 'type' => 'robot',
+            'activity_number' => $box, 'quarter' => $quarter, 'score' => 80, 'status' => 'completed',
+        ]);
+    }
+
     /**
      * Resultado con 2 respondientes × 2 preguntas por grupo (25 puntos cada una), igual en cada grupo.
      *
@@ -997,6 +1060,12 @@ class RobotActivityQueueTest extends TestCase
             'subject_id' => $subject->id,
             'parallel_id' => $parallel->id,
             'active' => true,
+        ]);
+
+        // En el 2.º trimestre el cuaderno ya tiene 4 casillas HACER (las pruebas usan Hacer 4); el 1.º queda con las 2 de inicio.
+        NotebookColumn::create([
+            'subject_id' => $subject->id, 'parallel_id' => $parallel->id, 'quarter' => 2,
+            'dimension' => 'hacer', 'count' => 4, 'user_id' => $teacher->id,
         ]);
 
         return [$teacher, $parallel, $subject, $students];

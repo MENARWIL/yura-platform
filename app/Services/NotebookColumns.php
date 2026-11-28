@@ -128,6 +128,24 @@ class NotebookColumns
         });
     }
 
+    /**
+     * Deja visibles al menos $count casillas de la dimensión. Lo usa una actividad de Yura que va a una
+     * casilla HACER nueva: la casilla aparece en el cuaderno (vacía) desde que se crea la actividad.
+     */
+    public function ensureAtLeast(User $user, int $subjectId, int $parallelId, int $quarter, string $dimension, int $count): void
+    {
+        $count = min($count, self::MAX[$dimension]);
+        if ($this->visible($subjectId, $parallelId, $quarter)[$dimension] >= $count) {
+            return;
+        }
+
+        NotebookColumn::updateOrCreate(
+            ['subject_id' => $subjectId, 'parallel_id' => $parallelId, 'quarter' => $quarter, 'dimension' => $dimension,
+                'academic_year_id' => AcademicYear::currentId()],
+            ['count' => $count, 'user_id' => $user->id],
+        );
+    }
+
     /** Notas de una casilla en el paralelo (cualquier estado). */
     private function columnGrades(int $subjectId, int $parallelId, int $quarter, string $dimension, int $column)
     {

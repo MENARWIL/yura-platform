@@ -65,17 +65,19 @@
 
                 <div class="form-row">
                     <div class="form-group col-md-6">
-                        <label class="text-muted small text-uppercase font-weight-bold">Trimestre y casilla HACER</label>
-                        <div class="form-control bg-light">
-                            Trimestre {{ $selectedQuarter }} ·
-                            <select name="activity_number" class="border-0 bg-transparent" required>
+                        <label for="robotHacerSelect" class="text-muted small text-uppercase font-weight-bold">Trimestre y casilla HACER</label>
+                        <div class="form-control bg-light d-flex align-items-center">
+                            <span class="text-nowrap mr-1">Trimestre {{ $selectedQuarter }} ·</span>
+                            {{-- Las opciones las arma el script según el cuaderno: casillas que hay, con nota o libres, y la nueva. --}}
+                            <select name="activity_number" id="robotHacerSelect" class="border-0 bg-transparent flex-grow-1" required>
                                 <option value="">Selecciona HACER</option>
-                                @for($slot = 1; $slot <= 5; $slot++)
+                                @for($slot = 1; $slot <= \App\Services\NotebookColumns::MAX['hacer']; $slot++)
                                     <option value="{{ $slot }}" {{ old('activity_number') == $slot ? 'selected' : '' }}>Hacer {{ $slot }}</option>
                                 @endfor
                             </select>
                         </div>
                         @error('activity_number') <span class="text-danger small">{{ $message }}</span> @enderror
+                        <small id="robotHacerHint" class="form-text text-muted" aria-live="polite"></small>
                     </div>
                     <div class="form-group col-md-6">
                         <label class="text-muted small text-uppercase font-weight-bold">Máximo de alumnos por grupo</label>
@@ -136,6 +138,93 @@ document.addEventListener('DOMContentLoaded', function () {
     const groupSize = document.getElementById('robotGroupSize');
     const groupSummary = document.getElementById('robotGroupSummary');
     const groupBreakdown = document.getElementById('robotGroupBreakdown');
+    // Casillas HACER del cuaderno por paralelo y asignatura: cuántas hay y quién ya tiene nota o una
+    // actividad pendiente en cada una (RobotActivityController::hacerSlots).
+    const hacerSlots = @js($hacerSlots);
+    const selectedQuarter = @js($selectedQuarter);
+    const previousSlot = @js((string) old('activity_number', ''));
+    const hacerSelect = document.getElementById('robotHacerSelect');
+    const hacerHint = document.getElementById('robotHacerHint');
+    // La casilla que eligió la profesora (o la del envío anterior); si no eligió, se toma la primera libre.
+    let hacerUserChoice = previousSlot;
+
+    function hacerInfo() {
+        return (hacerSlots[parallelSelect.value] || {})[subjectSelect.value] || null;
+    }
+
+    function referenceParticipantIds() {
+        const checked = Array.from(container.querySelectorAll('input[name="participant_ids[]"]:checked'));
+        const boxes = checked.length ? checked : Array.from(container.querySelectorAll('input[name="participant_ids[]"]'));
+        return boxes.map(function (box) { return Number(box.value); });
+    }
+
+    function renderHacerSlots() {
+        const info = hacerInfo();
+        hacerSelect.replaceChildren();
+        if (!info) {
+            hacerSelect.appendChild(new Option('Elige paralelo y asignatura', ''));
+            hacerHint.textContent = '';
+            return;
+        }
+
+        // Una casilla se bloquea si alguno de los estudiantes elegidos ya tiene nota o una actividad pendiente en ella.
+        const reference = referenceParticipantIds();
+        const taken = function (list, slot) {
+            return (list[slot] || []).filter(function (id) { return reference.includes(id); }).length;
+        };
+        const options = [];
+        for (let slot = 1; slot <= info.columns; slot += 1) {
+            const graded = taken(info.graded, slot);
+            const busy = taken(info.busy, slot);
+            options.push({
+                slot: slot,
+                label: graded ? `Hacer ${slot} · ya tiene nota` : (busy ? `Hacer ${slot} · actividad de Yura pendiente` : `Hacer ${slot} · disponible`),
+                disabled: Boolean(graded || busy),
+            });
+        }
+        if (info.columns < info.max) {
+            options.push({ slot: info.columns + 1, label: `Hacer ${info.columns + 1} · nueva casilla`, disabled: false });
+        }
+
+        hacerSelect.appendChild(new Option('Selecciona HACER', ''));
+        options.forEach(function (item) {
+            const option = new Option(item.label, String(item.slot));
+            option.disabled = item.disabled;
+            hacerSelect.appendChild(option);
+        });
+        const enabled = options.filter(function (item) { return !item.disabled; });
+        const pick = enabled.find(function (item) { return String(item.slot) === String(hacerUserChoice); }) || enabled[0];
+        hacerSelect.value = pick ? String(pick.slot) : '';
+        updateHacerHint();
+    }
+
+    function updateHacerHint() {
+        const info = hacerInfo();
+        if (!info) {
+            hacerHint.textContent = '';
+            return;
+        }
+        const parts = [];
+        for (let slot = 1; slot <= info.columns; slot += 1) {
+            const graded = (info.graded[slot] || []).length;
+            const busy = (info.busy[slot] || []).length;
+            parts.push(graded
+                ? `Hacer ${slot} con nota (${graded} estudiante${graded === 1 ? '' : 's'})`
+                : (busy ? `Hacer ${slot} con una actividad pendiente` : `Hacer ${slot} libre`));
+        }
+        const subjectName = subjectSelect.selectedOptions[0] ? subjectSelect.selectedOptions[0].textContent.trim() : '';
+        const parallelName = parallelSelect.selectedOptions[0] ? parallelSelect.selectedOptions[0].textContent.trim() : '';
+        let text = `En el cuaderno de ${subjectName} · ${parallelName} hay ${info.columns} trabajo${info.columns === 1 ? '' : 's'} HACER `
+            + `en el Trimestre ${selectedQuarter}: ${parts.join(', ')}.`;
+        if (!hacerSelect.value) {
+            text += ` Las casillas HACER ya tienen nota o una actividad pendiente para los estudiantes elegidos`
+                + (info.columns >= info.max ? ` y ya hay ${info.max}, el máximo` : '')
+                + ': desmarca a quienes ya tienen nota.';
+        } else if (Number(hacerSelect.value) > info.columns) {
+            text += ` Se usará la nueva casilla Hacer ${hacerSelect.value}: aparecerá en el cuaderno al enviar la actividad.`;
+        }
+        hacerHint.textContent = text;
+    }
 
     function renderSubjects() {
         subjectSelect.replaceChildren();
@@ -150,6 +239,7 @@ document.addEventListener('DOMContentLoaded', function () {
             option.selected = String(subject.id) === previouslySelectedSubject;
             subjectSelect.appendChild(option);
         });
+        renderHacerSlots();
     }
 
     function renderParticipants() {
@@ -178,6 +268,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function updateGroupSummary() {
+        renderHacerSlots();
         const selectedCount = container.querySelectorAll('input[name="participant_ids[]"]:checked').length;
         const maxPerGroup = Number(groupSize.value);
         groupBreakdown.replaceChildren();
@@ -218,6 +309,11 @@ document.addEventListener('DOMContentLoaded', function () {
     document.getElementById('robotSelectNone').addEventListener('click', function () { setAllParticipants(false); });
     parallelSelect.addEventListener('change', renderParticipants);
     parallelSelect.addEventListener('change', renderSubjects);
+    subjectSelect.addEventListener('change', renderHacerSlots);
+    hacerSelect.addEventListener('change', function () {
+        hacerUserChoice = hacerSelect.value;
+        updateHacerHint();
+    });
     groupSize.addEventListener('input', updateGroupSummary);
     renderSubjects();
     renderParticipants();
