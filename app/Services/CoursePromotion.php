@@ -54,6 +54,8 @@ class CoursePromotion
             ->whereIn('student_id', $studentIds)
             ->where('status', 'completed')
             ->where('is_robot_activity', false)
+            // El reforzamiento reemplaza la nota trimestral; no es una nota más del promedio simple.
+            ->where(fn ($query) => $query->whereNull('type')->orWhere('type', '!=', CuadernoNota::REINFORCEMENT_TYPE))
             ->whereNotNull('score')
             ->groupBy('student_id')
             ->selectRaw('student_id, AVG(score) as average')

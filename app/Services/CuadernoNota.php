@@ -8,11 +8,21 @@ namespace App\Services;
  *
  * Dimensiones: SER (3 notas, 10 pts), SABER (5 notas, 45 pts) y HACER (5 notas, 40 pts),
  * cada nota en escala 1-100 que se lleva a los puntos de su dimensión; más la AUTOEVALUACIÓN
- * sobre 5. La nota del trimestre es sobre 100.
+ * sobre 5. La nota del trimestre es sobre 100. Si reprueba (50.44 o menos), la nota del REFORZAMIENTO
+ * (hasta 51) pasa a ser la nota trimestral final.
  */
 class CuadernoNota
 {
     public const POINTS = ['ser' => 10, 'saber' => 45, 'hacer' => 40];
+
+    /** Reprobado con derecho a reforzamiento: nota trimestral de 50.44 o menos (50.45 ya aprueba). */
+    public const REINFORCEMENT_LIMIT = 50.44;
+
+    /** Nota máxima del reforzamiento: la mínima para aprobar el trimestre. */
+    public const REINFORCEMENT_MAX = 51;
+
+    /** Tipo de nota (grades.type) del reforzamiento; una por estudiante, asignatura y trimestre. */
+    public const REINFORCEMENT_TYPE = 'reforzamiento';
 
     /**
      * @param  mixed  $studentGrades  Notas de un estudiante en un trimestre, agrupadas por tipo
@@ -37,7 +47,17 @@ class CuadernoNota
             ? round(($total ?? 0) + (is_numeric($autoeval) ? $autoeval : 0), 2)
             : null;
 
+        // Reforzamiento: si la nota del trimestre reprueba (50.44 o menos), la nota del reforzamiento
+        // (hasta 51) pasa a ser la nota trimestral final, siempre que la mejore.
+        $reforzamiento = $score(self::REINFORCEMENT_TYPE, 1);
+        $puedeReforzar = $nota !== null && $nota <= self::REINFORCEMENT_LIMIT;
+        $reforzada = $puedeReforzar && is_numeric($reforzamiento) && (float) $reforzamiento > $nota;
+
         return [
+            'nota_original' => $nota,
+            'reforzamiento' => $reforzamiento,
+            'puede_reforzar' => $puedeReforzar,
+            'reforzada' => $reforzada,
             'ser' => $ser,
             'saber' => $saber,
             'hacer' => $hacer,
@@ -46,7 +66,8 @@ class CuadernoNota
             'prom_saber' => $promSaber,
             'prom_hacer' => $promHacer,
             'total' => $total,
-            'nota' => $nota,
+            // Nota trimestral final: la del reforzamiento cuando corresponde.
+            'nota' => $reforzada ? round((float) $reforzamiento, 2) : $nota,
         ];
     }
 

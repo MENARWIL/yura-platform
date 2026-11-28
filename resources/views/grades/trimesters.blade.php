@@ -5,6 +5,7 @@
 @section('content')
 <style>
     .notas-trimestrales th, .notas-trimestrales td { vertical-align: middle; }
+    .notas-trimestrales .reforzada { color: var(--yura-red, #b91c1c); font-weight: 700; margin-left: 2px; }
     .notas-trimestrales thead th { background-color: var(--yura-blue-light); color: var(--yura-blue-dark); font-weight: 700; text-transform: uppercase; font-size: 0.8rem; letter-spacing: 1px; }
     .notas-trimestrales thead th.col-anual { background-color: var(--yura-blue); color: var(--yura-white); }
     .notas-trimestrales .nota { font-weight: 700; font-size: 0.95rem; }
@@ -95,7 +96,7 @@
                                         </a>
                                     </td>
                                     @foreach([1, 2, 3] as $quarter)
-                                        <td class="text-center nota">{{ $row['quarters'][$quarter] ?? '-' }}</td>
+                                        <td class="text-center nota">{{ $row['quarters'][$quarter] ?? '-' }}@if(!empty($row['reinforced'][$quarter]))<sup class="reforzada" title="Nota con reforzamiento">R</sup>@endif</td>
                                     @endforeach
                                     <td class="text-center nota-anual">{{ $row['annual'] ?? '-' }}</td>
                                 </tr>
@@ -105,7 +106,7 @@
                         </tbody>
                     </table>
                 </div>
-                <p class="text-muted small mb-0"><i class="fas fa-info-circle mr-1" aria-hidden="true"></i> «-» significa que el trimestre todavía no tiene notas. El promedio anual suma los 3 trimestres y divide entre 3: el trimestre sin notas cuenta como 0.</p>
+                <p class="text-muted small mb-0"><i class="fas fa-info-circle mr-1" aria-hidden="true"></i> «-» significa que el trimestre todavía no tiene notas. El promedio anual suma los 3 trimestres y divide entre 3: el trimestre sin notas cuenta como 0. «R»: nota con reforzamiento (el estudiante reprobó el trimestre y la nota del reforzamiento, hasta 51, es su nota trimestral).</p>
             @endif
         </div>
     </div>

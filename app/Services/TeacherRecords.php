@@ -41,8 +41,9 @@ class TeacherRecords
     {
         return [
             'student_id' => 'required|integer|exists:students,id',
-            // activity = SER, exam = SABER, robot = HACER (lo llena el robot), autoeval = autoevaluación.
-            'type' => 'required|string|in:activity,exam,robot,autoeval',
+            // activity = SER, exam = SABER, robot = HACER (lo llena el robot), autoeval = autoevaluación,
+            // reforzamiento = nota del reforzamiento de quien reprobó el trimestre (hasta 51).
+            'type' => 'required|string|in:activity,exam,robot,autoeval,' . CuadernoNota::REINFORCEMENT_TYPE,
             'activity_number' => 'required|integer|min:1|max:5',
             'quarter' => 'required|integer|in:1,2,3',
             // Escala boliviana: notas enteras desde 1 (sin decimales, negativos ni cero).
@@ -114,15 +115,29 @@ class TeacherRecords
                 'type' => 'Las calificaciones HACER se registran al recibir los resultados de una actividad Yura.',
             ]);
         }
-        $max = $data['type'] === 'autoeval' ? 5 : 100;
+        $reinforcement = $data['type'] === CuadernoNota::REINFORCEMENT_TYPE;
+        $max = match (true) {
+            $data['type'] === 'autoeval' => 5,
+            $reinforcement => CuadernoNota::REINFORCEMENT_MAX,
+            default => 100,
+        };
         if ($data['score'] > $max) {
-            throw ValidationException::withMessages(['score' => "La nota no puede superar {$max} puntos para este campo."]);
+            throw ValidationException::withMessages(['score' => $reinforcement
+                ? 'La nota del reforzamiento es como máximo ' . CuadernoNota::REINFORCEMENT_MAX . ', la mínima para aprobar.'
+                : "La nota no puede superar {$max} puntos para este campo."]);
+        }
+        if ($reinforcement && (int) $data['activity_number'] !== 1) {
+            throw ValidationException::withMessages(['activity_number' => 'El reforzamiento es una sola nota por trimestre.']);
         }
 
         $student = Student::findOrFail($data['student_id']);
         $subjectId = (int) $data['subject_id'];
         if (! $this->canRecord($user, $student, $subjectId)) {
             throw new AuthorizationException(__('messages.unauthorized'));
+        }
+        if ($reinforcement && ! $this->quarterSummary($student->id, $subjectId, (int) $data['quarter'])['puede_reforzar']) {
+            throw ValidationException::withMessages(['score' => 'El reforzamiento solo se registra cuando la nota trimestral es '
+                . number_format(CuadernoNota::REINFORCEMENT_LIMIT, 2) . ' o menos.']);
         }
 
         $grade = Grade::firstOrNew([
@@ -151,6 +166,20 @@ class TeacherRecords
         }
 
         return $grade;
+    }
+
+    /** Nota del trimestre de un estudiante en una asignatura, con el cálculo del cuaderno (CuadernoNota). */
+    private function quarterSummary(int $studentId, int $subjectId, int $quarter): array
+    {
+        $grades = Grade::where('student_id', $studentId)
+            ->where('subject_id', $subjectId)
+            ->where('quarter', $quarter)
+            ->where('status', 'completed')
+            ->get()
+            ->groupBy('type')
+            ->map(fn ($typeGrades) => $typeGrades->keyBy('activity_number'));
+
+        return CuadernoNota::summarize($grades->isEmpty() ? null : $grades);
     }
 
     /**

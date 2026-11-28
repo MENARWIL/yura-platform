@@ -33,9 +33,9 @@ class TrimesterReport
             ->groupBy('student_id');
 
         return $students->map(function (Student $student) use ($grades) {
-            $notes = self::quarterNotes($grades[$student->id] ?? collect());
+            [$notes, $reinforced] = self::quarterNotes($grades[$student->id] ?? collect());
 
-            return ['student' => $student, 'quarters' => $notes, 'annual' => CuadernoNota::annual($notes)];
+            return ['student' => $student, 'quarters' => $notes, 'reinforced' => $reinforced, 'annual' => CuadernoNota::annual($notes)];
         });
     }
 
@@ -54,9 +54,9 @@ class TrimesterReport
 
         return Subject::where('active', true)->orderBy('sort_order')->orderBy('name')->get()
             ->map(function (Subject $subject) use ($grades) {
-                $notes = self::quarterNotes($grades[$subject->id] ?? collect());
+                [$notes, $reinforced] = self::quarterNotes($grades[$subject->id] ?? collect());
 
-                return ['subject' => $subject, 'quarters' => $notes, 'annual' => CuadernoNota::annual($notes)];
+                return ['subject' => $subject, 'quarters' => $notes, 'reinforced' => $reinforced, 'annual' => CuadernoNota::annual($notes)];
             });
     }
 
@@ -69,18 +69,26 @@ class TrimesterReport
         return $values->isEmpty() ? null : round($values->avg(), 2);
     }
 
-    /** Nota de cada trimestre a partir de las notas de un estudiante en una asignatura. */
+    /**
+     * Nota de cada trimestre a partir de las notas de un estudiante en una asignatura, y en qué trimestres
+     * esa nota es la del reforzamiento.
+     *
+     * @return array{0: array<int, ?float>, 1: array<int, bool>}
+     */
     private static function quarterNotes(Collection $grades): array
     {
         $byQuarter = $grades->groupBy('quarter');
         $notes = [];
+        $reinforced = [];
         foreach (self::QUARTERS as $quarter) {
             $studentGrades = ($byQuarter[$quarter] ?? collect())
                 ->groupBy('type')
                 ->map(fn ($typeGrades) => $typeGrades->keyBy('activity_number'));
-            $notes[$quarter] = CuadernoNota::summarize($studentGrades->isEmpty() ? null : $studentGrades)['nota'];
+            $summary = CuadernoNota::summarize($studentGrades->isEmpty() ? null : $studentGrades);
+            $notes[$quarter] = $summary['nota'];
+            $reinforced[$quarter] = $summary['reforzada'];
         }
 
-        return $notes;
+        return [$notes, $reinforced];
     }
 }

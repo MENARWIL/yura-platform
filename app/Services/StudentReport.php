@@ -54,6 +54,8 @@ class StudentReport
         $academicGrades = $student->grades
             ->where('status', 'completed')
             ->where('is_robot_activity', false)
+            // El reforzamiento reemplaza la nota trimestral; no es una nota más del promedio simple.
+            ->where('type', '!=', CuadernoNota::REINFORCEMENT_TYPE)
             ->filter(fn ($grade) => $grade->score !== null);
         $activityGrades = $academicGrades->where('type', 'activity');
         $examGrades = $academicGrades->where('type', 'exam');

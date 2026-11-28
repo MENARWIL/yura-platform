@@ -6,6 +6,7 @@
     <style>
         @page { margin: 45px 45px 50px 45px; }
         body { font-family: 'Helvetica', sans-serif; font-size: 10.5px; color: #1f2937; }
+        .reforzada { color: #b91c1c; font-weight: bold; font-size: 8px; margin-left: 1px; }
         .franja { height: 5px; margin-bottom: 12px; }
         .franja span { display: inline-block; width: 33.2%; height: 5px; }
         .header { text-align: center; margin-bottom: 12px; }
@@ -51,7 +52,7 @@
                     <td>{{ $loop->iteration }}</td>
                     <td class="nombre">{{ $row['student']->name }}</td>
                     @foreach([1, 2, 3] as $quarter)
-                        <td>{{ $row['quarters'][$quarter] ?? '-' }}</td>
+                        <td>{{ $row['quarters'][$quarter] ?? '-' }}@if(!empty($row['reinforced'][$quarter]))<sup class="reforzada" title="Nota con reforzamiento">R</sup>@endif</td>
                     @endforeach
                     <td class="anual">{{ $row['annual'] ?? '-' }}</td>
                 </tr>
@@ -71,6 +72,6 @@
         </tbody>
     </table>
 
-    <div class="pie">Nota de cada trimestre sobre 100 (SER 10, SABER 45, HACER 40, autoevaluación 5). Promedio anual: suma de los 3 trimestres entre 3 (el trimestre sin notas cuenta como 0). Generado por YURA Platform el {{ now()->format('d/m/Y H:i') }} — {{ Auth::user()?->name }}</div>
+    <div class="pie">Nota de cada trimestre sobre 100 (SER 10, SABER 45, HACER 40, autoevaluación 5). Promedio anual: suma de los 3 trimestres entre 3 (el trimestre sin notas cuenta como 0). «R»: nota con reforzamiento (hasta 51). Generado por YURA Platform el {{ now()->format('d/m/Y H:i') }} — {{ Auth::user()?->name }}</div>
 </body>
 </html>
