@@ -53,6 +53,13 @@
                     {{ data_get($activity->payload, 'activity.execution.questions_per_respondent') }}
                     pregunta(s) por respondiente
                 </dd>
+                @if(data_get($activity->payload, 'activity.execution.attempts_per_question'))
+                    <dt class="col-sm-3">Intentos por pregunta</dt>
+                    <dd class="col-sm-9">
+                        {{ data_get($activity->payload, 'activity.execution.attempts_per_question') }}
+                        · Yura se queda con el intento que más se acercó a la respuesta
+                    </dd>
+                @endif
                 <dt class="col-sm-3">Creada</dt>
                 <dd class="col-sm-9">{{ $activity->created_at->format('d/m/Y H:i') }}</dd>
                 <dt class="col-sm-3">Iniciada</dt>
@@ -141,9 +148,14 @@
                             <div class="table-responsive">
                                 <table class="table table-sm mb-0">
                                     <thead>
+                                        @php
+                                            // Intentos por pregunta (actividades desde 0.8.0): se muestra cuántos usó cada alumno.
+                                            $attemptsAllowed = data_get($activity->payload, 'activity.execution.attempts_per_question');
+                                        @endphp
                                         <tr>
                                             <th>Participante</th>
                                             <th>Pregunta de Yura</th>
+                                            @if($attemptsAllowed)<th>Intentos</th>@endif
                                             <th>Resultado</th>
                                             <th>Puntaje</th>
                                         </tr>
@@ -163,11 +175,21 @@
                                                 if ($questionText === '') {
                                                     $missingQuestionText = true;
                                                 }
+                                                // Sin acertar, el intento que más se acercó puede dar parte de los puntos.
+                                                $closeness = isset($response['closeness'])
+                                                    ? (float) $response['closeness']
+                                                    : ((float) $response['points_possible'] > 0 ? (float) $response['points_earned'] / (float) $response['points_possible'] * 100 : 0);
+                                                $resultLabel = $response['correct']
+                                                    ? 'Correcta'
+                                                    : ((float) $response['points_earned'] > 0 ? 'Se acercó (' . round($closeness) . ' %)' : 'Incorrecta');
                                             @endphp
                                             <tr>
                                                 <td>{{ $respondent['display_name'] ?? 'Participante' }}</td>
                                                 <td>{{ $questionText !== '' ? $questionText : 'Pregunta ' . $questionNumbers[$response['student_id']] }}</td>
-                                                <td>{{ $response['correct'] ? 'Correcta' : 'Incorrecta' }}</td>
+                                                @if($attemptsAllowed)
+                                                    <td>{{ isset($response['attempts_used']) ? $response['attempts_used'] . ' de ' . $attemptsAllowed : '—' }}</td>
+                                                @endif
+                                                <td>{{ $resultLabel }}</td>
                                                 <td>{{ $response['points_earned'] }} / {{ $response['points_possible'] }}</td>
                                             </tr>
                                         @endforeach

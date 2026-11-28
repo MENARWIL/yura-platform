@@ -17,6 +17,9 @@ use App\Models\User;
 
 class RobotActivityController extends Controller
 {
+    /** Tope técnico de intentos por pregunta (la profesora elige de 1 a este número). */
+    public const MAX_ATTEMPTS_PER_QUESTION = 10;
+
     public function index()
     {
         /** @var User $user */
@@ -241,7 +244,10 @@ class RobotActivityController extends Controller
             'group_size' => 'required|integer|between:1,20',
             'respondents_per_group' => 'required|integer|min:1|max:20',
             'questions_per_respondent' => 'required|integer|min:1|max:20',
+            // Intentos por pregunta: Yura se queda con el que más se acerca a la respuesta.
+            'attempts_per_question' => 'nullable|integer|min:1|max:' . self::MAX_ATTEMPTS_PER_QUESTION,
         ]);
+        $data['attempts_per_question'] = (int) ($data['attempts_per_question'] ?? 1);
 
         if ($data['respondents_per_group'] > $data['group_size']) {
             throw ValidationException::withMessages([
@@ -335,12 +341,16 @@ class RobotActivityController extends Controller
                     'group_size' => (int) $data['group_size'],
                     'respondents_per_group' => (int) $data['respondents_per_group'],
                     'questions_per_respondent' => (int) $data['questions_per_respondent'],
+                    'attempts_per_question' => $data['attempts_per_question'],
                 ],
                 'scoring' => [
                     'max_score' => 100,
                     'correct_rule' => 'equal_weight_per_planned_response',
                     'incorrect_points' => 0,
                     'unanswered_points' => 0,
+                    // Puntos según lo cerca: el intento que más se acercó a la respuesta da
+                    // round(points_possible * closeness / 100, 2); una respuesta correcta vale todo.
+                    'partial_credit' => 'closest_attempt',
                     'normalization' => 'round(points_earned / points_possible * 100, 2)',
                 ],
             ],

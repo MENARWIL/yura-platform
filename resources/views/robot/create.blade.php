@@ -99,8 +99,23 @@
                     </div>
                 </div>
 
+                <div class="form-row">
+                    <div class="form-group col-md-6">
+                        <label for="robotAttempts" class="text-muted small text-uppercase font-weight-bold">Intentos por pregunta</label>
+                        <input type="number" name="attempts_per_question" id="robotAttempts" class="form-control @error('attempts_per_question') is-invalid @enderror"
+                               min="1" max="{{ \App\Http\Controllers\RobotActivityController::MAX_ATTEMPTS_PER_QUESTION }}" value="{{ old('attempts_per_question', 1) }}" required>
+                        @error('attempts_per_question') <span class="invalid-feedback">{{ $message }}</span> @enderror
+                        <small class="form-text text-muted">
+                            Cada alumno puede responder cada pregunta hasta estas veces (de 1 a {{ \App\Http\Controllers\RobotActivityController::MAX_ATTEMPTS_PER_QUESTION }}).
+                            Si acierta, Yura pasa a la siguiente pregunta; si no, se queda con el intento que más se acercó a la respuesta.
+                        </small>
+                    </div>
+                </div>
+
                 <div class="alert alert-info">
-                    La nota se calcula sobre 100 por grupo: cada respuesta correcta aporta la misma proporción y las respuestas incorrectas o no respondidas valen 0. Todos los integrantes del grupo reciben la misma nota en la casilla HACER seleccionada.
+                    La nota se calcula sobre 100 por grupo y cada pregunta vale la misma parte. Una respuesta correcta vale todos sus puntos;
+                    si ningún intento es correcto, el que más se acercó vale puntos según cuánto se parece (por ejemplo, un 80&nbsp;% parecido gana 40 de 50).
+                    Una pregunta sin respuesta vale 0. Todos los integrantes del grupo reciben la misma nota en la casilla HACER seleccionada.
                 </div>
             </div>
             <div class="card-footer bg-white text-right">
