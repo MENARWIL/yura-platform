@@ -8,7 +8,9 @@ use App\Models\RobotActivity;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\TeachingAssignment;
+use App\Services\NotebookColumns;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -221,7 +223,66 @@ class RobotActivityController extends Controller
             'Animales' => 'nivel2_animales',
         ];
 
-        return view('robot.create', compact('parallels', 'subjectsByParallel', 'categories', 'participantsByParallel', 'selectedQuarter'));
+        $hacerSlots = $this->hacerSlots($assignments, $parallels, $selectedQuarter);
+
+        return view('robot.create', compact('parallels', 'subjectsByParallel', 'categories', 'participantsByParallel', 'selectedQuarter', 'hacerSlots'));
+    }
+
+    /**
+     * Casillas HACER del cuaderno por paralelo y asignatura en el trimestre: cuántas hay y, por casilla,
+     * qué estudiantes ya tienen nota o una actividad de Yura pendiente (no se les vuelve a llenar).
+     *
+     * @return array<int, array<int, array{columns: int, max: int, graded: array<int, int[]>, busy: array<int, int[]>}>>
+     */
+    private function hacerSlots(Collection $assignments, Collection $parallels, int $quarter): array
+    {
+        $parallelIds = $parallels->pluck('id');
+        $studentParallel = Student::whereIn('parallel_id', $parallelIds)->pluck('parallel_id', 'id');
+        $grades = Grade::query()
+            ->whereIn('student_id', $studentParallel->keys())
+            ->whereIn('subject_id', $assignments->pluck('subject_id')->unique())
+            ->where('type', 'robot')
+            ->where('quarter', $quarter)
+            ->get(['student_id', 'subject_id', 'activity_number']);
+        $activities = RobotActivity::query()
+            ->whereIn('parallel_id', $parallelIds)
+            ->where('quarter', $quarter)
+            ->whereIn('status', ['pending', 'in_progress'])
+            ->get(['parallel_id', 'subject_id', 'activity_number', 'payload']);
+        $columns = app(NotebookColumns::class);
+
+        $slots = [];
+        foreach ($assignments as $assignment) {
+            $parallelId = (int) $assignment->parallel_id;
+            $subjectId = (int) $assignment->subject_id;
+            if (! $parallelIds->contains($parallelId)) {
+                continue;
+            }
+
+            $graded = [];
+            foreach ($grades->where('subject_id', $subjectId) as $grade) {
+                if ((int) ($studentParallel[$grade->student_id] ?? 0) === $parallelId) {
+                    $graded[(int) $grade->activity_number][] = (int) $grade->student_id;
+                }
+            }
+            $busy = [];
+            foreach ($activities->where('parallel_id', $parallelId)->where('subject_id', $subjectId) as $activity) {
+                foreach (data_get($activity->payload, 'activity.groups', []) as $group) {
+                    foreach ($group['members'] as $member) {
+                        $busy[(int) $activity->activity_number][] = (int) $member['student_id'];
+                    }
+                }
+            }
+
+            $slots[$parallelId][$subjectId] = [
+                'columns' => $columns->visible($subjectId, $parallelId, $quarter)['hacer'],
+                'max' => NotebookColumns::MAX['hacer'],
+                'graded' => array_map(fn (array $ids) => array_values(array_unique($ids)), $graded),
+                'busy' => array_map(fn (array $ids) => array_values(array_unique($ids)), $busy),
+            ];
+        }
+
+        return $slots;
     }
 
     public function store(Request $request)
@@ -264,6 +325,17 @@ class RobotActivityController extends Controller
             ->where('active', true)
             ->exists()) {
             abort(403, __('messages.unauthorized'));
+        }
+
+        // La casilla HACER debe existir en el cuaderno o ser la siguiente nueva (no se saltan casillas).
+        $hacerColumns = app(NotebookColumns::class)->visible((int) $data['subject_id'], $parallel->id, (int) $data['quarter'])['hacer'];
+        $maxHacer = NotebookColumns::MAX['hacer'];
+        if ((int) $data['activity_number'] > min($maxHacer, $hacerColumns + 1)) {
+            throw ValidationException::withMessages([
+                'activity_number' => [$hacerColumns >= $maxHacer
+                    ? "Elige una casilla de Hacer 1 a Hacer {$maxHacer}."
+                    : "En el cuaderno hay {$hacerColumns} casillas HACER en este trimestre: elige una de ellas o la nueva Hacer " . ($hacerColumns + 1) . '.'],
+            ]);
         }
 
         $studentsById = $parallel->students->keyBy('id');
@@ -356,7 +428,7 @@ class RobotActivityController extends Controller
             ],
         ];
 
-        DB::transaction(function () use ($participantIds, $data, $parallel, $user, $robotActivityId, $payload) {
+        DB::transaction(function () use ($participantIds, $data, $parallel, $user, $robotActivityId, $payload, $hacerColumns) {
             $lockedStudents = Student::query()
                 ->whereIn('id', $participantIds)
                 ->orderBy('id')
@@ -376,7 +448,6 @@ class RobotActivityController extends Controller
                 ->where('type', 'robot')
                 ->where('quarter', $data['quarter'])
                 ->where('activity_number', $data['activity_number'])
-                ->where('status', 'completed')
                 ->exists();
             if ($hasExistingGrade) {
                 throw ValidationException::withMessages([
@@ -412,6 +483,13 @@ class RobotActivityController extends Controller
                 'status' => 'pending',
                 'payload' => $payload,
             ]);
+
+            // Una casilla HACER nueva aparece en el cuaderno (vacía) desde ya, no recién cuando llega la nota.
+            if ((int) $data['activity_number'] > $hacerColumns) {
+                app(NotebookColumns::class)->ensureAtLeast(
+                    $user, (int) $data['subject_id'], $parallel->id, (int) $data['quarter'], 'hacer', (int) $data['activity_number']
+                );
+            }
         });
 
         return redirect()->route('robot-activities.index')
