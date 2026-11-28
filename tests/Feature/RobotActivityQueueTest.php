@@ -744,6 +744,94 @@ class RobotActivityQueueTest extends TestCase
         $this->assertSame(2, RobotActivity::count());
     }
 
+    public function test_results_keep_the_question_yura_asked_and_the_page_shows_it_instead_of_the_code(): void
+    {
+        [$teacher, $activity, $attemptId] = $this->queuedAndClaimed();
+
+        $this->postJson("/api/v1/robot/activities/{$activity->id}/results", $this->completedResult(
+            $activity, $attemptId, fn (int $index) => '¿Cómo se dice ' . ['rojo', 'azul', 'verde', 'blanco'][$index] . ' en quechua?'
+        ))->assertCreated();
+
+        $this->assertSame(
+            '¿Cómo se dice rojo en quechua?',
+            data_get($activity->fresh()->result_payload, 'group_results.0.responses.0.question_text')
+        );
+
+        $this->actingAs($teacher)->get(route('robot-activities.show', $activity->id))
+            ->assertOk()
+            ->assertSee('Pregunta de Yura')
+            ->assertSee('¿Cómo se dice rojo en quechua?')
+            ->assertSee('¿Cómo se dice blanco en quechua?')
+            ->assertDontSee('q-0')
+            ->assertDontSee('Yura no guardó el texto');
+    }
+
+    public function test_older_results_without_the_question_show_it_numbered_with_a_note(): void
+    {
+        [$teacher, $activity, $attemptId] = $this->queuedAndClaimed();
+
+        $this->postJson("/api/v1/robot/activities/{$activity->id}/results", $this->completedResult($activity, $attemptId))
+            ->assertCreated();
+
+        $html = $this->actingAs($teacher)->get(route('robot-activities.show', $activity->id))
+            ->assertOk()
+            ->assertSee('Pregunta 1')
+            ->assertSee('Pregunta 2')
+            ->assertSee('Yura no guardó el texto de las preguntas de esta actividad.')
+            ->getContent();
+        $this->assertDoesNotMatchRegularExpression('/>\s*q-\d+\s*</', $html, 'ya no se muestra el código de la pregunta');
+    }
+
+    /** Actividad creada por la profesora y tomada por el robot: [profesora, actividad, intento]. */
+    private function queuedAndClaimed(): array
+    {
+        [$teacher, $parallel, $subject, $students] = $this->makeClassroom();
+        $this->actingAs($teacher)->post('/robot-activities', $this->activityForm($parallel, $subject, $students))
+            ->assertRedirect(route('robot-activities.index'));
+        $activity = RobotActivity::firstOrFail();
+
+        $robot = User::factory()->create(['role' => 'robot', 'status' => 'active']);
+        $attemptId = $this->claimAttempt($robot)['activity']['attempt_id'];
+
+        return [$teacher, $activity, $attemptId];
+    }
+
+    /** Resultado completo: 2 respondientes × 2 preguntas por grupo, todas correctas (25 puntos cada una). */
+    private function completedResult(RobotActivity $activity, string $attemptId, ?callable $questionText = null): array
+    {
+        $groupResults = [];
+        foreach (data_get($activity->payload, 'activity.groups') as $group) {
+            $respondentIds = $group['respondent_student_ids'];
+            $groupResults[] = [
+                'group_id' => $group['group_id'],
+                'member_student_ids' => array_column($group['members'], 'student_id'),
+                'respondent_student_ids' => $respondentIds,
+                'points_earned' => 100,
+                'points_possible' => 100,
+                'score_percentage' => 100,
+                'responses' => collect(range(0, 3))->map(fn (int $index) => array_filter([
+                    'student_id' => $respondentIds[intdiv($index, 2)],
+                    'question_id' => "q-{$index}",
+                    'question_text' => $questionText ? $questionText($index) : null,
+                    'correct' => true,
+                    'points_earned' => 25,
+                    'points_possible' => 25,
+                    'answered_at' => now()->toISOString(),
+                ], fn ($value) => $value !== null))->all(),
+            ];
+        }
+
+        return [
+            'contract_version' => '1.2',
+            'activity_id' => $activity->id,
+            'attempt_id' => $attemptId,
+            'status' => 'completed',
+            'started_at' => now()->subMinutes(5)->toISOString(),
+            'finished_at' => now()->toISOString(),
+            'group_results' => $groupResults,
+        ];
+    }
+
     private function makeClassroom(int $studentCount = 6): array
     {
         $teacher = User::factory()->create([
