@@ -323,6 +323,9 @@ class RobotActivityQueueController extends Controller
             'group_results.*.responses' => ['required', 'array'],
             'group_results.*.responses.*.student_id' => ['required', 'integer'],
             'group_results.*.responses.*.question_id' => ['required', 'string', 'max:100'],
+            // Opcional: la pregunta tal como la hizo Yura («¿Cómo se dice uno en quechua?»), para mostrarla
+            // en la web en lugar del código. Un cerebro anterior no la envía y el resultado sigue valiendo.
+            'group_results.*.responses.*.question_text' => ['sometimes', 'nullable', 'string', 'max:255'],
             'group_results.*.responses.*.correct' => ['required', 'boolean'],
             'group_results.*.responses.*.points_earned' => ['required', 'numeric', 'min:0'],
             'group_results.*.responses.*.points_possible' => ['required', 'numeric', 'gt:0'],

@@ -143,19 +143,30 @@
                                     <thead>
                                         <tr>
                                             <th>Participante</th>
-                                            <th>Pregunta</th>
+                                            <th>Pregunta de Yura</th>
                                             <th>Resultado</th>
                                             <th>Puntaje</th>
                                         </tr>
                                     </thead>
                                     <tbody>
+                                        @php
+                                            // La pregunta que hizo Yura; las actividades anteriores a que el robot la
+                                            // enviara solo traen un código interno: se numeran por participante.
+                                            $questionNumbers = [];
+                                            $missingQuestionText = false;
+                                        @endphp
                                         @foreach($result['responses'] as $response)
                                             @php
                                                 $respondent = collect($group['members'])->firstWhere('student_id', $response['student_id']);
+                                                $questionNumbers[$response['student_id']] = ($questionNumbers[$response['student_id']] ?? 0) + 1;
+                                                $questionText = trim((string) ($response['question_text'] ?? ''));
+                                                if ($questionText === '') {
+                                                    $missingQuestionText = true;
+                                                }
                                             @endphp
                                             <tr>
                                                 <td>{{ $respondent['display_name'] ?? 'Participante' }}</td>
-                                                <td>{{ $response['question_id'] }}</td>
+                                                <td>{{ $questionText !== '' ? $questionText : 'Pregunta ' . $questionNumbers[$response['student_id']] }}</td>
                                                 <td>{{ $response['correct'] ? 'Correcta' : 'Incorrecta' }}</td>
                                                 <td>{{ $response['points_earned'] }} / {{ $response['points_possible'] }}</td>
                                             </tr>
@@ -163,6 +174,12 @@
                                     </tbody>
                                 </table>
                             </div>
+                            @if($missingQuestionText)
+                                <p class="small text-muted mt-2 mb-0">
+                                    <i class="fas fa-info-circle" aria-hidden="true"></i>
+                                    Yura no guardó el texto de las preguntas de esta actividad.
+                                </p>
+                            @endif
                         </div>
                     @endif
                 </div>
