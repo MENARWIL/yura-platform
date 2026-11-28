@@ -18,6 +18,7 @@
         .col-total { background-color: #a9d3e5; font-weight: bold; }
         .col-autoeval { background-color: #cfe3bd; font-weight: bold; }
         .col-nota { background-color: #f3c58e; font-weight: bold; }
+        .col-refuerzo { background-color: #fde2e4; font-weight: bold; }
         .footer { position: fixed; bottom: 0; width: 100%; text-align: right; font-size: 7px; color: #999; border-top: 1px solid #eee; padding-top: 4px; }
     </style>
 </head>
@@ -47,6 +48,7 @@
                 <th rowspan="2" class="col-total">TOTAL<br>(95)</th>
                 <th rowspan="2" class="col-autoeval">AUTOEVAL.<br>(5)</th>
                 <th rowspan="2" class="col-nota">NOTA<br>TRIMESTRAL<br>(100)</th>
+                <th rowspan="2" class="col-refuerzo">REFORZ.<br>(hasta 51)</th>
             </tr>
             <tr>
                 @foreach(['ser', 'saber', 'hacer'] as $dim)
@@ -77,13 +79,17 @@
                     <td class="banner">{{ $promHacer ?? '-' }}</td>
                     <td class="col-total">{{ $total ?? '-' }}</td>
                     <td class="col-autoeval">{{ $autoeval !== '' ? $autoeval : '-' }}</td>
-                    <td class="col-nota">{{ $notaTrimestral ?? '-' }}</td>
+                    <td class="col-nota">{{ $notaTrimestral ?? '-' }}{{ $nota['reforzada'] ? ' R' : '' }}</td>
+                    <td class="col-refuerzo">{{ $nota['puede_reforzar'] && $nota['reforzamiento'] !== '' ? $nota['reforzamiento'] : '-' }}</td>
                 </tr>
             @empty
-                <tr><td colspan="{{ 9 + array_sum($columns) }}">No hay estudiantes para mostrar.</td></tr>
+                <tr><td colspan="{{ 10 + array_sum($columns) }}">No hay estudiantes para mostrar.</td></tr>
             @endforelse
         </tbody>
     </table>
+    <p style="font-size:7px; color:#555; margin-top:6px">
+        Reforzamiento: solo para quien reprueba el trimestre ({{ number_format(\App\Services\CuadernoNota::REINFORCEMENT_LIMIT, 2) }} o menos); su nota, hasta {{ \App\Services\CuadernoNota::REINFORCEMENT_MAX }}, pasa a ser la nota trimestral («R»).
+    </p>
 
     <div class="footer">
         © {{ date('Y') }} Proyecto YURA Platform

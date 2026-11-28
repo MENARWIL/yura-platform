@@ -34,6 +34,12 @@
     .cuaderno-ser-saber-hacer .total-cell { background-color: var(--yura-blue-light); }
     .cuaderno-ser-saber-hacer .nota-trimestral-cell { background-color: var(--yura-blue-light); font-size: 0.95rem; }
     .cuaderno-ser-saber-hacer .robot-hint { color: #1f9d55; margin-left: 2px; font-size: 0.7rem; }
+    /* Reforzamiento: solo para quien reprueba el trimestre (50.44 o menos); su nota (hasta 51) es la trimestral. */
+    .cuaderno-ser-saber-hacer .col-refuerzo { background-color: #FEF6F7; color: var(--yura-red, #b91c1c); font-weight: 700; }
+    .cuaderno-ser-saber-hacer .refuerzo-cell { background-color: #FEF6F7; }
+    .cuaderno-ser-saber-hacer .refuerzo-cell .grade-input:disabled { opacity: 0.45; }
+    .cuaderno-ser-saber-hacer .nota-reforzada { color: var(--yura-red, #b91c1c); font-weight: 700; margin-left: 3px; font-size: 0.75rem; }
+    .cuaderno-ser-saber-hacer .nota-antes { display: block; font-size: 0.7rem; font-weight: 400; color: var(--yura-text-muted, #6b7280); }
 
 </style>
 <div class="animate-fade-in">
@@ -137,6 +143,7 @@
                             <th rowspan="3" class="text-center align-middle col-total">TOTAL<br>(95 PTS)</th>
                             <th rowspan="3" class="text-center align-middle col-autoeval">AUTOEVALUACIÓN<br>TOTAL (5 PTS)</th>
                             <th rowspan="3" class="text-center align-middle col-nota">NOTA<br>TRIMESTRAL<br>(100 PTS)</th>
+                            <th rowspan="3" class="text-center align-middle col-refuerzo" title="Solo para quien reprueba el trimestre ({{ number_format(\App\Services\CuadernoNota::REINFORCEMENT_LIMIT, 2) }} o menos): su nota pasa a ser la nota trimestral">REFORZAMIENTO<br>(HASTA {{ \App\Services\CuadernoNota::REINFORCEMENT_MAX }})</th>
                         </tr>
                         <tr>
                             @foreach(['ser' => '10', 'saber' => '45', 'hacer' => '40'] as $dim => $pts)
@@ -215,11 +222,21 @@
                             <td class="text-center align-middle">
                                 <input type="number" step="1" min="1" max="5" inputmode="numeric" class="form-control form-control-sm text-center grade-input mx-auto" style="width:60px;" data-student="{{ $student->id }}" data-type="autoeval" data-number="1" data-dimension="autoeval" value="{{ $autoeval }}" {{ auth()->user()->isProfesor() ? '' : 'disabled' }}>
                             </td>
-                            <td class="text-center font-weight-bold align-middle nota-trimestral-cell">{{ $notaTrimestral ?? '-' }}</td>
+                            <td class="text-center font-weight-bold align-middle nota-trimestral-cell">
+                                {{ $notaTrimestral ?? '-' }}@if($nota['reforzada'])<span class="nota-reforzada" title="Nota con reforzamiento">R</span><span class="nota-antes">antes {{ number_format($nota['nota_original'], 2) }}</span>@endif
+                            </td>
+                            <td class="text-center align-middle refuerzo-cell">
+                                <input type="number" step="1" min="1" max="{{ \App\Services\CuadernoNota::REINFORCEMENT_MAX }}" inputmode="numeric"
+                                       class="form-control form-control-sm text-center grade-input mx-auto" style="width:60px;"
+                                       data-student="{{ $student->id }}" data-type="{{ \App\Services\CuadernoNota::REINFORCEMENT_TYPE }}" data-number="1" data-dimension="reforzamiento"
+                                       data-can-edit="{{ auth()->user()->isProfesor() ? '1' : '0' }}" value="{{ $nota['reforzamiento'] }}"
+                                       placeholder="—" title="Solo si la nota trimestral es {{ number_format(\App\Services\CuadernoNota::REINFORCEMENT_LIMIT, 2) }} o menos"
+                                       {{ auth()->user()->isProfesor() && $nota['puede_reforzar'] ? '' : 'disabled' }}>
+                            </td>
                         </tr>
                         @empty
                         <tr>
-                            <td colspan="{{ 9 + $colsTotal }}" class="text-center py-5">
+                            <td colspan="{{ 10 + $colsTotal }}" class="text-center py-5">
                                 <div class="text-muted">
                                     <i class="fas fa-inbox fa-3x mb-2 opacity-25"></i>
                                     <p>{{ __('messages.no_students') }}</p>
@@ -341,6 +358,8 @@
 
         // Puntos máximos por dimensión del cuaderno SER/SABER/HACER (mismo criterio que el cálculo inicial en el servidor).
         const DIMENSION_POINTS = { ser: 10, saber: 45, hacer: 40 };
+        const REINFORCEMENT_LIMIT = @js(\App\Services\CuadernoNota::REINFORCEMENT_LIMIT);
+        const REINFORCEMENT_MAX = @js(\App\Services\CuadernoNota::REINFORCEMENT_MAX);
 
         function scaleToDimension(row, dimension, maxPoints) {
             const values = Array.from(row.querySelectorAll(`.grade-input[data-dimension="${dimension}"]`))
@@ -372,22 +391,47 @@
 
             const autoevalInput = row.querySelector('.grade-input[data-dimension="autoeval"]');
             const autoeval = autoevalInput ? parseGradeValue(autoevalInput.value) : null;
+            const original = (total === null && autoeval === null)
+                ? null
+                : Math.round(((total ?? 0) + (autoeval ?? 0)) * 100) / 100;
+
+            // Reforzamiento (App\Services\CuadernoNota): solo si reprueba; su nota (hasta 51) es la trimestral si la mejora.
+            const refuerzoInput = row.querySelector('.grade-input[data-dimension="reforzamiento"]');
+            const puedeReforzar = original !== null && original <= REINFORCEMENT_LIMIT;
+            let nota = original;
+            let reforzada = false;
+            if (refuerzoInput) {
+                if (refuerzoInput.dataset.canEdit === '1') refuerzoInput.disabled = !puedeReforzar;
+                const refuerzo = parseGradeValue(refuerzoInput.value);
+                if (puedeReforzar && refuerzo !== null && refuerzo > original) {
+                    nota = refuerzo;
+                    reforzada = true;
+                }
+            }
+
             const notaTrimestralCell = row.querySelector('.nota-trimestral-cell');
             if (notaTrimestralCell) {
-                if (total === null && autoeval === null) {
-                    notaTrimestralCell.textContent = '-';
-                } else {
-                    const nota = Math.round(((total ?? 0) + (autoeval ?? 0)) * 100) / 100;
-                    notaTrimestralCell.textContent = nota.toFixed(2);
+                notaTrimestralCell.replaceChildren(document.createTextNode(nota === null ? '-' : nota.toFixed(2)));
+                if (reforzada) {
+                    const mark = document.createElement('span');
+                    mark.className = 'nota-reforzada';
+                    mark.title = 'Nota con reforzamiento';
+                    mark.textContent = 'R';
+                    const before = document.createElement('span');
+                    before.className = 'nota-antes';
+                    before.textContent = `antes ${original.toFixed(2)}`;
+                    notaTrimestralCell.append(mark, before);
                 }
             }
         }
 
         const showSaveToast = (message, type) => window.YuraToast.show(message, type);
 
-        // Límites por columna: SER/SABER sobre 100, autoevaluación sobre 5. Siempre enteros desde 1.
+        // Límites por columna: SER/SABER sobre 100, autoevaluación sobre 5, reforzamiento hasta 51. Siempre enteros desde 1.
         function maxFor(input) {
-            return input.dataset.type === 'autoeval' ? 5 : 100;
+            if (input.dataset.type === 'autoeval') return 5;
+            if (input.dataset.dimension === 'reforzamiento') return REINFORCEMENT_MAX;
+            return 100;
         }
 
         function validationError(input) {

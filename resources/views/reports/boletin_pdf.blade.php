@@ -6,6 +6,7 @@
     <style>
         @page { margin: 55px 55px 55px 65px; }
         body { font-family: 'Helvetica', sans-serif; font-size: 11px; color: #1f2937; }
+        .reforzada { color: #b91c1c; font-weight: bold; font-size: 8px; margin-left: 1px; }
         .franja { height: 6px; margin-bottom: 14px; }
         .franja span { display: inline-block; width: 33.2%; height: 6px; }
         .header { text-align: center; margin-bottom: 14px; }
@@ -60,7 +61,7 @@
                 <tr>
                     <td class="asig">{{ $row['subject']->name }}</td>
                     @foreach([1, 2, 3] as $quarter)
-                        <td>{{ $row['quarters'][$quarter] ?? '-' }}</td>
+                        <td>{{ $row['quarters'][$quarter] ?? '-' }}@if(!empty($row['reinforced'][$quarter]))<sup class="reforzada" title="Nota con reforzamiento">R</sup>@endif</td>
                     @endforeach
                     <td class="anual">{{ $row['annual'] ?? '-' }}</td>
                 </tr>
@@ -78,6 +79,7 @@
         Cada trimestre es la nota final sobre 100 del Cuaderno Pedagógico: SER (10), SABER (45), HACER (40) y autoevaluación (5).
         «-» indica que el trimestre aún no tiene notas. El promedio anual suma los 3 trimestres y divide entre 3: el trimestre sin notas cuenta como 0.
         El promedio general considera las asignaturas con nota.
+        «R»: nota con reforzamiento (reprobó el trimestre y la nota del reforzamiento, hasta 51, es su nota trimestral).
     </p>
 
     <p style="text-align:right; margin-top:18px">{{ $placeAndDate }}</p>
